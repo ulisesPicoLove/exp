@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CAT'S CRADLE — Neural String Interface</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --cyan:#00f5ff; --magenta:#ff00e5; --yellow:#ffee00; --bg:#030510;
+  }
+  body { background:var(--bg); overflow:hidden; width:100vw; height:100vh; font-family:'Share Tech Mono',monospace; cursor:crosshair; }
+
+  #main-canvas { position:fixed; top:0; left:0; width:100%; height:100%; }
+
+  .scanlines {
+    position:fixed; top:0; left:0; width:100%; height:100%;
+    background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,245,255,0.025) 2px,rgba(0,245,255,0.025) 4px);
+    pointer-events:none; z-index:10;
+  }
+  .vignette {
+    position:fixed; top:0; left:0; width:100%; height:100%;
+    background:radial-gradient(ellipse at center,transparent 35%,rgba(3,5,16,0.88) 100%);
+    pointer-events:none; z-index:9;
+  }
+  #hud {
+    position:fixed; top:18px; left:50%; transform:translateX(-50%);
+    z-index:20; text-align:center; pointer-events:none;
+  }
+  #hud h1 {
+    font-family:'Orbitron',monospace; font-weight:900;
+    font-size:clamp(13px,2.2vw,20px); letter-spacing:.35em;
+    color:var(--cyan); text-shadow:0 0 18px var(--cyan),0 0 40px rgba(0,245,255,.35);
+    animation:flicker 5s ease-in-out infinite;
+  }
+  #hud .sub { font-size:10px; letter-spacing:.22em; color:rgba(0,245,255,.45); margin-top:3px; }
+  @keyframes flicker {
+    0%,100%{opacity:1} 91%{opacity:1} 92%{opacity:.5} 93%{opacity:1} 96%{opacity:.75} 97%{opacity:1}
+  }
+  #status {
+    position:fixed; bottom:18px; left:50%; transform:translateX(-50%);
+    font-size:10px; letter-spacing:.2em; color:rgba(0,245,255,.6);
+    z-index:20; pointer-events:none; text-align:center;
+  }
+  .dot {
+    display:inline-block; width:5px; height:5px; border-radius:50%;
+    background:var(--cyan); margin-right:6px; box-shadow:0 0 7px var(--cyan);
+    animation:blink 1.6s ease-in-out infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.25} }
+
+  #c-tl,#c-tr,#c-bl,#c-br {
+    position:fixed; width:36px; height:36px; z-index:20; pointer-events:none; opacity:.45;
+  }
+  #c-tl{top:10px;left:10px;border-top:1px solid var(--cyan);border-left:1px solid var(--cyan);}
+  #c-tr{top:10px;right:10px;border-top:1px solid var(--cyan);border-right:1px solid var(--cyan);}
+  #c-bl{bottom:10px;left:10px;border-bottom:1px solid var(--cyan);border-left:1px solid var(--cyan);}
+  #c-br{bottom:10px;right:10px;border-bottom:1px solid var(--cyan);border-right:1px solid var(--cyan);}
+
+  /* Loading overlay */
+  #overlay {
+    position:fixed; inset:0; background:var(--bg); z-index:100;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px;
+  }
+  #overlay h2 {
+    font-family:'Orbitron',monospace; font-size:22px; letter-spacing:.4em;
+    color:var(--cyan); text-shadow:0 0 28px var(--cyan);
+  }
+  #bar-wrap { width:280px; height:2px; background:rgba(0,245,255,.1); border:1px solid rgba(0,245,255,.2); overflow:hidden; }
+  #bar { height:100%; width:0%; background:linear-gradient(90deg,var(--cyan),var(--magenta)); box-shadow:0 0 10px var(--cyan); transition:width .4s ease; }
+  #msg { font-size:10px; letter-spacing:.22em; color:rgba(0,245,255,.5); }
+  #start-btn {
+    background:transparent; border:1px solid var(--cyan); color:var(--cyan);
+    font-family:'Share Tech Mono',monospace; font-size:13px; letter-spacing:.2em;
+    padding:11px 28px; cursor:pointer;
+    text-shadow:0 0 10px var(--cyan);
+    box-shadow:0 0 14px rgba(0,245,255,.18),inset 0 0 14px rgba(0,245,255,.04);
+    transition:all .2s;
+  }
+  #start-btn:hover { background:rgba(0,245,255,.07); box-shadow:0 0 28px rgba(0,245,255,.38),inset 0 0 20px rgba(0,245,255,.09); }
+  #start-btn:disabled { opacity:.4; cursor:not-allowed; }
+  #err-msg { font-size:11px; color:#ff4466; letter-spacing:.15em; text-align:center; max-width:340px; display:none; }
+</style>
+</head>
+<body>
+
+<canvas id="main-canvas"></canvas>
+
+<div class="scanlines"></div>
+<div class="vignette"></div>
+<div id="hud"><h1>CAT'S CRADLE</h1><div class="sub">NEURAL STRING INTERFACE v2.1</div></div>
+<div id="status"><span class="dot"></span><span id="status-text">AWAITING HAND INPUT</span></div>
+<div id="c-tl"></div><div id="c-tr"></div><div id="c-bl"></div><div id="c-br"></div>
+
+<div id="overlay">
+  <h2>CAT'S CRADLE</h2>
+  <div id="msg">LISTO PARA INICIAR</div>
+  <div id="bar-wrap"><div id="bar"></div></div>
+  <button id="start-btn">▶ ACTIVAR CÁMARA</button>
+  <div id="err-msg"></div>
+</div>
+
+<!-- MediaPipe Hands (CDN jsDelivr, sin Camera utils) -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.js"></script>
+
+<script>
+// ─── CONFIG ────────────────────────────────────────────────────────────────
+const TIPS = [4,8,12,16,20];
+const CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]
+];
+const CYAN=[0,245,255], MAGENTA=[255,0,229], YELLOW=[255,238,0];
+
+// ─── STATE ─────────────────────────────────────────────────────────────────
+const canvas = document.getElementById('main-canvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+let videoEl = null;
+let handData = [];
+let particles = [];
+let prevDists = {};
+let mpHands = null;
+let frameRequested = false;
+let animID = null;
+
+// ─── RESIZE ────────────────────────────────────────────────────────────────
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ─── UI HELPERS ────────────────────────────────────────────────────────────
+const bar   = document.getElementById('bar');
+const msg   = document.getElementById('msg');
+const errEl = document.getElementById('err-msg');
+function setProgress(pct, txt) { bar.style.width = pct+'%'; msg.textContent = txt; }
+function showError(txt) { errEl.textContent = txt; errEl.style.display='block'; }
+
+// ─── BOOT ──────────────────────────────────────────────────────────────────
+document.getElementById('start-btn').addEventListener('click', async function() {
+  this.disabled = true;
+  errEl.style.display = 'none';
+  setProgress(10,'SOLICITANDO PERMISO DE CÁMARA…');
+
+  // 1) get camera stream
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width:{ideal:1280}, height:{ideal:720}, facingMode:'user' },
+      audio: false
+    });
+  } catch(e) {
+    showError('SIN ACCESO A CÁMARA — Verifica permisos en el navegador');
+    this.disabled = false;
+    this.textContent = '↺ REINTENTAR';
+    setProgress(0,'ERROR DE CÁMARA');
+    return;
+  }
+
+  setProgress(30,'INICIANDO VIDEO…');
+  videoEl = document.createElement('video');
+  videoEl.srcObject = stream;
+  videoEl.playsInline = true;
+  videoEl.muted = true;
+  videoEl.autoplay = true;
+  // Safari needs a manual play()
+  try { await videoEl.play(); } catch(e) {}
+
+  setProgress(55,'CARGANDO MODELO MEDIAPIPE…');
+
+  // 2) init MediaPipe
+  mpHands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${f}` });
+  mpHands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.65,
+    minTrackingConfidence: 0.55
+  });
+  mpHands.onResults(onResults);
+
+  try {
+    await mpHands.initialize();
+  } catch(e) {
+    showError('Error al cargar MediaPipe: ' + e.message);
+    this.disabled = false;
+    setProgress(0,'ERROR'); return;
+  }
+
+  setProgress(85,'INICIANDO RENDER…');
+
+  // 3) start send-loop using requestAnimationFrame (no Camera utils)
+  async function sendLoop() {
+    if (videoEl.readyState >= 2) {
+      try { await mpHands.send({ image: videoEl }); } catch(e) {}
+    }
+    animID = requestAnimationFrame(sendLoop);
+  }
+  sendLoop();
+
+  // 4) start drawing
+  drawLoop();
+
+  setProgress(100,'SISTEMA ONLINE');
+  setTimeout(() => {
+    const ov = document.getElementById('overlay');
+    ov.style.transition = 'opacity .7s';
+    ov.style.opacity = '0';
+    setTimeout(() => ov.remove(), 700);
+  }, 500);
+});
+
+// ─── MEDIAPIPE CALLBACK ────────────────────────────────────────────────────
+function onResults(results) {
+  handData = [];
+  if (!results.multiHandLandmarks) return;
+  results.multiHandLandmarks.forEach((lms, i) => {
+    handData.push({ lms, label: results.multiHandedness[i]?.label || 'Unknown' });
+  });
+  const t = handData.length;
+  document.getElementById('status-text').textContent =
+    t === 0 ? 'ESPERANDO MANOS' :
+    t === 1 ? `MANO ${handData[0].label.toUpperCase()} DETECTADA` :
+    'AMBAS MANOS — CUERDAS ACTIVAS';
+}
+
+// ─── MATH HELPERS ──────────────────────────────────────────────────────────
+function lerp(a,b,t){ return a+(b-a)*t; }
+function lerpC(t,c1,c2,c3){
+  if(t<0.5){ let s=t*2; return [lerp(c1[0],c2[0],s),lerp(c1[1],c2[1],s),lerp(c1[2],c2[2],s)]; }
+  let s=(t-0.5)*2; return [lerp(c2[0],c3[0],s),lerp(c2[1],c3[1],s),lerp(c2[2],c3[2],s)];
+}
+function dist(a,b){ return Math.hypot(a.x-b.x,a.y-b.y); }
+function lmXY(lm){ return { x:(1-lm.x)*W, y:lm.y*H }; }
+
+// ─── GLOW DRAW HELPERS ─────────────────────────────────────────────────────
+function glowCircle(x,y,r,col,glow,alpha=1){
+  ctx.shadowBlur = glow;
+  ctx.shadowColor = `rgba(${col[0]},${col[1]},${col[2]},.9)`;
+  ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${alpha})`;
+  ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+function glowLine(x1,y1,x2,y2,col,w,glow,alpha=0.85){
+  ctx.shadowBlur = glow;
+  ctx.shadowColor = `rgba(${col[0]},${col[1]},${col[2]},.85)`;
+  ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${alpha})`;
+  ctx.lineWidth = w;
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+
+// ─── PARTICLES ─────────────────────────────────────────────────────────────
+class Particle {
+  constructor(x,y,col){
+    this.x=x; this.y=y;
+    this.vx=(Math.random()-.5)*9; this.vy=(Math.random()-.5)*9;
+    this.life=1; this.decay=.022+Math.random()*.025;
+    this.r=3+Math.random()*5.5; this.col=col;
+  }
+  update(){ this.x+=this.vx; this.y+=this.vy; this.vx*=.92; this.vy*=.92; this.life-=this.decay; }
+  draw(){
+    glowCircle(this.x,this.y,this.r*this.life,this.col,14,this.life);
+  }
+}
+function explode(x,y,col,n=22){
+  for(let i=0;i<n;i++) particles.push(new Particle(x,y,col));
+  for(let i=0;i<6;i++) particles.push(new Particle(x,y,[255,255,255]));
+}
+
+// ─── DRAW HAND SKELETON ────────────────────────────────────────────────────
+function drawSkeleton(lms,col){
+  const pts = lms.map(lmXY);
+  CONNECTIONS.forEach(([a,b])=>{
+    glowLine(pts[a].x,pts[a].y,pts[b].x,pts[b].y,col,.8,7,.5);
+  });
+  pts.forEach((p,i)=>{
+    const tip = TIPS.includes(i);
+    glowCircle(p.x,p.y,tip?7:3.5,col,tip?22:9,1);
+    if(tip){
+      ctx.shadowBlur=0;
+      ctx.strokeStyle=`rgba(${col[0]},${col[1]},${col[2]},.35)`;
+      ctx.lineWidth=.5;
+      ctx.beginPath(); ctx.arc(p.x,p.y,18,0,Math.PI*2); ctx.stroke();
+    }
+  });
+}
+
+// ─── DRAW CAT'S CRADLE STRINGS ─────────────────────────────────────────────
+let frame=0;
+function drawCradle(L,R){
+  const lp = L.lms.map(lmXY);
+  const rp = R.lms.map(lmXY);
+
+  TIPS.forEach((tid,fi)=>{
+    const a=lp[tid], b=rp[tid];
+    const d = dist(a,b);
+    const maxD = Math.min(W,H)*1.15;
+    const t = Math.min(d/maxD,1);
+    const baseCol = lerpC(t,CYAN,MAGENTA,YELLOW);
+    const weight = lerp(3.8,.7,t);
+    const glow   = lerp(32,10,t);
+    const alpha  = lerp(1,.6,t);
+    const SEG = 24;
+
+    // animated color phase along the string
+    let px=a.x, py=a.y;
+    for(let s=1;s<=SEG;s++){
+      const st=s/SEG;
+      const phase=(fi*0.2 + st*0.22 + frame*0.004)%1;
+      const segCol = lerpC(phase,CYAN,MAGENTA,YELLOW);
+      const nx=lerp(a.x,b.x,st);
+      const ny=lerp(a.y,b.y,st) + Math.sin(st*Math.PI)*d*0.045;
+      // colored glow layer
+      glowLine(px,py,nx,ny,segCol,weight,glow,alpha);
+      // white core layer (laser feel)
+      if(s%3===0) glowLine(px,py,nx,ny,[255,255,255],weight*.22,3,.9);
+      px=nx; py=ny;
+    }
+
+    // touch explosion
+    const key='t'+fi;
+    if(d<42){
+      const mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+      if(!prevDists[key]||prevDists[key]>=42){
+        const cols=[CYAN,MAGENTA,YELLOW];
+        explode(mx,my,cols[fi%3]);
+      }
+      glowCircle(mx,my,13,[255,255,255],35,.85);
+      glowCircle(mx,my,6,baseCol,20,1);
+    }
+    prevDists[key]=d;
+  });
+
+  // cross-weave diagonal threads
+  TIPS.forEach((tid,fi)=>{
+    const fi2=(fi+2)%TIPS.length;
+    const a=lp[tid], b=rp[TIPS[fi2]];
+    const col=lerpC(fi/5,CYAN,MAGENTA,YELLOW);
+    glowLine(a.x,a.y,b.x,b.y,col,.45,7,.3);
+  });
+}
+
+// ─── MAIN DRAW LOOP ────────────────────────────────────────────────────────
+function drawLoop(){
+  requestAnimationFrame(drawLoop);
+  frame++;
+  ctx.clearRect(0,0,W,H);
+
+  // video background (mirrored, dark tinted)
+  if(videoEl && videoEl.readyState>=2){
+    ctx.save();
+    ctx.translate(W,0); ctx.scale(-1,1);
+    ctx.globalAlpha=.55;
+    ctx.drawImage(videoEl,0,0,W,H);
+    ctx.restore();
+    ctx.globalAlpha=1;
+    // midnight overlay
+    ctx.fillStyle='rgba(3,5,16,.55)';
+    ctx.fillRect(0,0,W,H);
+  } else {
+    ctx.fillStyle='#030510';
+    ctx.fillRect(0,0,W,H);
+  }
+
+  // hands
+  const L = handData.find(h=>h.label==='Left');
+  const R = handData.find(h=>h.label==='Right');
+  if(L) drawSkeleton(L.lms,CYAN);
+  if(R) drawSkeleton(R.lms,MAGENTA);
+  if(L&&R) drawCradle(L,R);
+
+  // particles
+  particles = particles.filter(p=>p.life>0);
+  particles.forEach(p=>{ p.update(); p.draw(); });
+}
+</script>
+</body>
+</html>
